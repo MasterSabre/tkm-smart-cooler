@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TKM Smart Cooler | Demo</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="cooler">
+<header><div><strong><span class="logo">T</span>TKM Smart Cooler</strong><span class="tag">DEMO OFFLINE</span></div></header>
+<main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+function download(filename, text, type) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([text], {type: type + ";charset=utf-8"}));
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+</script>
+<div class="row">
+  <div><small>01 / MONITORAMENTO</small><h1>Telemetria térmica</h1>
+  <p>Leituras simuladas a cada segundo. Nenhum dispositivo conectado.</p></div>
+  <div class="actions"><select aria-label="Perfil de carga" id="load"><option value="0">Uso leve</option><option value="1">Jogos</option><option value="2">Carga intensa</option></select>
+  <button id="pause">Pausar</button><button id="export" class="primary">Exportar CSV ↓</button></div>
+</div>
+<div class="cards">
+  <article><p>CPU</p><output id="cpu"></output></article>
+  <article><p>GPU</p><output id="gpu"></output></article>
+  <article><p>Ventoinha</p><output id="fan"></output></article>
+</div>
+<div class="grid">
+  <section><div class="row"><h2>Visor virtual</h2><button id="unit" aria-label="Alternar escala de temperatura">°C / °F</button></div>
+    <div class="dial"><div><small id="sensor"></small><output id="value"></output><p id="scale"></p></div></div>
+    <nav aria-label="Sensor do visor"><button data-id="cpu">CPU</button><button data-id="gpu">GPU</button><button data-id="fan">Ventoinha</button></nav>
+  </section>
+  <section><div class="row"><h2>Histórico térmico</h2><small id="state">EM EXECUÇÃO</small></div>
+    <div class="legend"><span>● CPU</span><span>● GPU</span></div>
+    <svg viewBox="0 0 560 237" role="img" aria-label="Temperaturas simuladas de CPU e GPU nos últimos dois minutos"></svg>
+    <div class="row"><p id="samples"></p><p id="delay"></p></div>
+  </section>
+</div>
+<script>
+"use strict";
+function simulatedSample(time) {
+  const t = time / 1000;
+  const cpu = 43 + 3.5 * Math.sin(t / 22) + 1.7 * Math.sin(t / 6) + 0.6 * Math.sin(t / 2.5);
+  const gpu = 37 + 2.6 * Math.sin(t / 29 + 1) + 1.1 * Math.sin(t / 9);
+  return {
+    time,
+    cpu: Math.round(cpu * 10) / 10,
+    gpu: Math.round(gpu * 10) / 10,
+    fan: Math.round((980 + (cpu - 37) * 33) / 10) * 10,
+    ms: Math.round(12 + 3 * Math.sin(t / 8)),
+  };
+}
+function temperature(c, unit) {
+  return unit === "F" ? c * 1.8 + 32 : c;
+}
+function formatValue(value, digits = 1) {
+  return value.toLocaleString("pt-BR", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+}
+
+function sample(time, intensity) {
+  const s = simulatedSample(time);
+  const [processor, graphics] = [[0, 0], [18, 32], [38, 39]][intensity];
+  return { ...s, cpu:s.cpu + processor, gpu:s.gpu + graphics, fan:s.fan + processor * 34 };
+}
+
+const readings = Array.from({length:121}, (_, i) => sample(i * 1000, 0));
+let paused = false, selected = "cpu", unit = "C";
+const thermal = value => formatValue(temperature(value, unit)) + " °" + unit;
+
+function draw() {
+  const last = readings.at(-1);
+  for (const key of ["cpu", "gpu"]) $(key).textContent = thermal(last[key]);
+  $("fan").textContent = last.fan + " RPM";
+  $("sensor").textContent = selected === "fan" ? "VENTOINHA" : selected.toUpperCase();
+  $("value").textContent = selected === "fan" ? last.fan : formatValue(temperature(last[selected], unit));
+  $("scale").textContent = selected === "fan" ? "RPM" : "°" + unit;
+  document.querySelector(".dial").style.setProperty("--fill", last[selected] / (selected === "fan" ? 30 : 1) + "%");
+  document.querySelectorAll("[data-id]").forEach(b => b.setAttribute("aria-pressed", b.dataset.id === selected));
+  $("delay").textContent = "Resposta simulada: " + last.ms + " ms";
+  $("samples").textContent = readings.length + " amostras na sessão";
+  const recent = readings.slice(-121);
+  const grid = [20,40,60,80,100].map(c => {
+    const y = 210 - 2 * c;
+    return `<path d="M56 ${y}H550" stroke="var(--line)"/><text x="0" y="${y+5}">${temperature(c,unit)}°</text>`;
+  });
+  const curves = ["cpu","gpu"].map((key,i) => {
+    const points = recent.map((r,k) => [56 + k * 494 / 120, 210 - 2 * r[key]].join(","));
+    return `<polyline points="${points.join(" ")}" fill="none" stroke="var(--${i ? "tone" : "accent"})" stroke-width="3"/>`;
+  });
+  document.querySelector("svg").innerHTML = '<g fill="var(--muted)">' + grid.join("") + curves.join("") +
+    '<text x="56" y="213">−120 s</text><text x="283" y="213">−60 s</text><text x="500" y="213">Agora</text></g>';
+}
+
+function tick() {
+  if (paused) return;
+  readings.push(sample(readings.at(-1).time + 1000, Number($("load").value)));
+  if (readings.length > 901) readings.shift();
+  draw();
+}
+$("pause").onclick = () => {
+  paused = !paused;
+  $("pause").textContent = paused ? "Retomar" : "Pausar";
+  $("state").textContent = paused ? "PAUSADO" : "EM EXECUÇÃO";
+};
+$("unit").onclick = () => { unit = unit === "C" ? "F" : "C"; draw(); };
+document.querySelectorAll("[data-id]").forEach(b => b.onclick = () => { selected = b.dataset.id; draw(); });
+function csv(rows) {
+  return ["segundos;cpu_c;gpu_c;rpm;latencia_ms", ...rows.map(r =>
+    [r.time / 1000, formatValue(r.cpu), formatValue(r.gpu), r.fan, r.ms].join(";"))].join("\r\n");
+}
+$("export").onclick = () => download("tkm-simulacao.csv", csv(readings), "text/csv");
+draw();
+setInterval(tick, 1000);
+const checks = [
+  ["Conversão de temperatura", () => temperature(0,"F") === 32 && temperature(100,"F") === 212],
+  ["Resposta à carga", () => sample(1000,2).fan > sample(1000,0).fan && sample(1000,1).gpu > sample(1000,0).gpu],
+  ["Estrutura do CSV", () => csv([sample(0,0)]).split("\r\n")[1].split(";").length === 5],
+];
+</script>
+<details>
+<summary>Validação da demonstração</summary>
+<button id="check">Executar testes</button><p id="results" role="status"></p>
+</details>
+</main>
+<script>
+function checkDemo() {
+  $("results").textContent = checks.map(([label, run]) => {
+    try { return (run() ? "✓ " : "Falhou: ") + label; }
+    catch { return "Falhou: " + label; }
+  }).join("\n");
+}
+$("check").onclick = checkDemo;
+</script>
+</body>
+</html>
